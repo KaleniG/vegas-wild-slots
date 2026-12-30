@@ -1,0 +1,11 @@
+# Added to Android's own init.rc by hook.sh
+
+service btw /system/bin/sh /btw/run.sh
+    user root
+    group root input
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+on property:sys.boot_completed=1
+    start btw

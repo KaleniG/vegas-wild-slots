@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# Plays "Vegas Wild Slots" (2013), an Android game by Scott Cawthon, on a PC: in a small Android machine (QEMU)
+# that starts nothing but the game, with keyboard, mouse or gamepad.
+# https://github.com/KaleniG/vegas-wild-slots
+#
+# The game itself is not changed. The README explains how this works.
+set -euo pipefail
+
+# ── where things are (all can be set from outside) ──────────────────────────
+data="${VEGASWILDSLOTS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/vegas-wild-slots}"
+case "$data" in /*) ;; *) data="$PWD/$data" ;; esac
+# Like a phone. More would be too much work for the processor, which draws everything here.
+size="${VEGASWILDSLOTS_SIZE:-1200x720}"
+window="${VEGASWILDSLOTS_WINDOW:-}" # empty: full screen
+quick="${VEGASWILDSLOTS_QUICKSTART:-0}"
+qemu="${QEMU:-qemu-system-x86_64}"
+here="$(cd "$(dirname "$0")" && pwd)"
+self="$here/$(basename "$0")"
+me="$0"
+if [ -n "${VEGASWILDSLOTS_PACKAGED:-}" ]; then me="vegas-wild-slots"; fi
+# Android's files: android.iso, kernel, initrd.img and the program gamepad. The Nix
+# package brings them; otherwise `install` puts them together here.
+system="${VEGASWILDSLOTS_SYSTEM:-$data/system}"
+
+apk_name="Vegas Wild Slots.apk"
+apk_sha256="af34c2ca9f11723937ba194fea982439f5a93debbf8b0cd3adc93ef32aeed544"
+title="Vegas Wild Slots"
+# What the game is called inside Android
+package="com.scottgames.vegaswildlimited"
+iso_url="https://downloads.sourceforge.net/project/android-x86/Release%207.1/android-x86-7.1-r5-k419.iso"
+iso_sha256="cc1183a566146b573af4b6cc4a66c870e9e0aecb18baa0183456013450b61ed8"
+
+usage() {
+  cat <<'USAGE'
+Usage: vegas-wild-slots [command]
+
+  choose             ask whether to start it in full screen or in a window (default)
+  play               start it in full screen
+  window [SIZE]      start it in a window; SIZE is 900x540 if you don't say
+  install [FILE]     set everything up; FILE is Vegas Wild Slots.apk
+  menu               add the game to your app menu (not needed on NixOS)
+  prepare            get the next start ready; happens by itself after each game
+  status             show what is installed where
+
+Without FILE, the game is looked for in the folder Game, next to this script, in the
+current folder and in your Downloads.
+USAGE
+}
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+
+die() {
+  echo "vegas-wild-slots: $*" >&2
+  # Started from the app menu, nobody would see that.
+  if [ ! -t 2 ] && command -v notify-send >/dev/null; then
+    notify-send --app-name="$title" --icon="vegas-wild-slots" "$title" "$*" 2>/dev/null || true
+  fi
+  exit 1
+}
+
+# Something that takes a while, and shows no window
+announce() {
+  say "$*"
+  if [ ! -t 1 ] && command -v notify-send >/dev/null; then
+    notify-send --app-name="$title" --icon="vegas-wild-slots" --hint=byte:transient:1 "$title" "$*" 2>/dev/null || true
+  fi
+}
+
+need() {
+  local missing=() tool
+  for tool in "$@"; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+  [ "${#missing[@]}" -eq 0 ] || die "please install: ${missing[*]}"
+}
+
+find_apk() { # [PATH GIVEN BY THE USER]
+  local f
+  if [ -n "${1:-}" ]; then
+    [ -f "$1" ] || die "no such file: $1"
+    printf '%s\n' "$1"
+    return
+  fi
+  for f in "$here/Game/$apk_name" "$here/$apk_name" "$PWD/Game/$apk_name" "$PWD/$apk_name" "$HOME/Downloads/$apk_name" "$data/$apk_name"; do
+    if [ -f "$f" ]; then printf '%s\n' "$f"; return; fi
+  done
+  die "$apk_name not found. Run: $me install /path/to/$apk_name"
+}
+
+is_file() { [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
+
+# Android-x86 and our two small programs. Only without Nix.
+make_system() {
+  if [ -f "$system/initrd.img" ] && [ -f "$system/window.so" ]; then return; fi
+  [ -z "${VEGASWILDSLOTS_SYSTEM:-}" ] || die "nothing found in $system"
+  need curl bsdtar cpio gzip gcc
+  mkdir -p "$system/extra/btw" "$system/extra/scripts"
+  if [ ! -f "$system/android.iso" ]; then
+    say "Downloading Android-x86 7.1 (740 MB)"
+    curl --fail --location --progress-bar --output "$system/android.iso.part" "$iso_url"
+    is_file "$system/android.iso.part" "$iso_sha256" || die "the download is damaged; please try again"
+    mv "$system/android.iso.part" "$system/android.iso"
+  fi
+  say "Putting the Android machine together"
+  bsdtar -xf "$system/android.iso" -C "$system" kernel initrd.img
+  chmod u+w "$system/kernel" "$system/initrd.img"
+  mv "$system/initrd.img" "$system/initrd-android.img"
+  bash "$here/android/build.sh" "$system"
+}
+
+# ── the machine ─────────────────────────────────────────────────────────────
+# In a subshell only, which QEMU then takes the place of
+machine() { # MODE [more options of QEMU]
+  local mode="$1" cpus
+  shift
+  cpus="$(nproc)"
+  [ "$cpus" -le 8 ] || cpus=8
+  exec ${limit:-} env ${preload:+"LD_PRELOAD=$preload"} "$qemu" -name "$title" -enable-kvm -cpu host -smp "$cpus" -m 2048 \
+    -machine pc,vmport=off,i8042=off -nodefaults -no-user-config -nic none -vga std \
+    -kernel "$system/kernel" -initrd "$system/initrd.img" \
+    -append "root=/dev/ram0 androidboot.selinux=permissive buildvariant=user quiet SRC= DATA=/dev/vdb SETUPWIZARD=0 vt.global_cursor_default=0 video=$size BTW=$mode BTWGAME=$package" \
+    -drive "file=$system/android.iso,format=raw,readonly=on,if=virtio,index=0" \
+    -drive "file=$data/android.img,format=raw,cache=writeback,if=virtio,index=1" \
+    -device virtio-keyboard-pci -device virtio-tablet-pci -serial null "$@"
+}
+
+# ── starting at once ────────────────────────────────────────────────────────
+# Starting Android takes half a minute. So that nobody has to wait for it, this is done
+# after each game, without a window, until the game's menu is there. That machine is then
+# frozen and saved to the file `ready`, and the next game goes on from there.
+
+# What the file only fits together with: this version of everything, on this PC
+fingerprint() {
+  declare -f machine | sha256sum
+  sha256sum < "$system/initrd.img"
+  "$qemu" --version | head -n 1
+  echo "$size"
+  uname -r
+  nproc
+  grep -m 2 -E '^(model name|flags)' /proc/cpuinfo
+}
+
+# ... and the disk as it was at that moment
+disk() { stat -c '%s %i %y' "$data/android.img"; }
+
+is_ready() { [ -f "$data/ready" ] && [ "$(cat "$data/ready.for" 2>/dev/null)" = "$(disk; fingerprint)" ]; }
+
+# Where it doesn't work, don't try again at every start, only the next day
+remember_failure() { fingerprint > "$data/ready.failed"; }
+has_failed() {
+  [ "$(cat "$data/ready.failed" 2>/dev/null)" = "$(fingerprint)" ] &&
+    [ $(($(date +%s) - $(stat -c %Y "$data/ready.failed"))) -lt 86400 ]
+}
+
+# Two of these machines on one disk would ruin it.
+take_disk() { # [WHAT TO SAY IF THAT TAKES A WHILE]
+  exec 9> "$data/lock"
+  if flock -n 9; then return; fi
+  if [ -n "${1:-}" ]; then announce "$1"; fi
+  flock -w 200 9 || die "the game is already running"
+}
+
+sound=(-device intel-hda -device "hda-output,audiodev=sound")
+
+# Whether the game itself is on the screen: run.sh says so on the serial line
+menu_is_open() { grep -aq "game is open" game.log 2>/dev/null; }
+
+prepare() {
+  local result=0
+  prepare_once first || result=$?
+  if [ "$result" = 3 ]; then result=0; prepare_once second || result=$?; fi
+  return "$result"
+}
+
+prepare_once() ( # first|second
+  # Names without a path, because QEMU's commands don't take every character
+  cd "$data" || exit 1
+  rm -f ready ready.used ready.for ready.new game.log
+  limit="timeout 180"
+  exec 7> >(machine prepare -audiodev none,id=sound "${sound[@]}" -serial file:game.log -display none \
+    -global migration.store-global-state=off -monitor stdio > prepare.log 2>&1)
+  pid=$!
+  trap 'kill $pid 2>/dev/null || true; rm -f ready.new game.log' EXIT
+  trap 'exit 1' INT TERM HUP
+  trap '' PIPE
+  tell() { kill -0 "$pid" 2>/dev/null && echo "$1" >&7; }
+
+  # Sometimes Android takes forever; then try it once more
+  for ((i = 0; i < 120; i++)); do
+    kill -0 "$pid" 2>/dev/null || exit 1
+    sleep 0.5
+    if menu_is_open; then break; fi
+  done
+  if [ "$i" = 120 ]; then [ "$1" = first ] && exit 3; exit 1; fi
+  tell "stop" && tell "migrate_set_parameter max-bandwidth 100G" && tell "migrate -d file:ready.new" || exit 1
+  until grep -aqi 'status:.*completed' prepare.log; do
+    if grep -aqiE 'status:.*(failed|cancelled)' prepare.log; then exit 1; fi
+    tell "info migrate" || exit 1
+    sleep 0.1
+  done
+  tell "quit"
+  wait "$pid" || exit 1
+  sync ready.new android.img
+  { disk; fingerprint; } > ready.for
+  mv ready.new ready
+)
+
+can_run() {
+  need "$qemu"
+  [ -w /dev/kvm ] || die "this needs /dev/kvm: turn on virtualization (SVM or VT-x) in the BIOS, and add yourself to the group kvm"
+}
+
+cmd_install() {
+  local apk stage answer
+  can_run
+  need mkfs.ext4 sha256sum
+  apk="$(find_apk "${1:-}")"
+  [ "$(head -c 2 "$apk")" = PK ] || die "this is not the game: $apk"
+  is_file "$apk" "$apk_sha256" || echo "Note: this is not the version this was made for; trying it anyway." >&2
+  mkdir -p "$data"
+  if [ -f "$data/android.img" ]; then
+    printf 'The game is already installed. Installing it again deletes your progress.\nType yes to go on: '
+    read -r answer
+    [ "$answer" = yes ] || die "nothing was changed"
+  fi
+  take_disk
+  make_system
+  if [ ! "$apk" -ef "$data/$apk_name" ]; then cp "$apk" "$data/$apk_name"; chmod u+w "$data/$apk_name"; fi
+
+  say "Installing the game in Android (about a minute)"
+  stage="$data/new"
+  mkdir -p "$stage/local/btw"
+  cp "$data/$apk_name" "$stage/local/btw/game.apk"
+  truncate -s 0 "$data/android.img.new"
+  truncate -s 4G "$data/android.img.new"
+  mkfs.ext4 -q -F -L data -d "$stage" "$data/android.img.new"
+  rm "$stage/local/btw/game.apk"
+  rmdir "$stage/local/btw" "$stage/local" "$stage"
+  mv "$data/android.img.new" "$data/android.img"
+  (limit="timeout 300"; machine setup -display none -serial "file:$data/setup.log") ||
+    die "Android did not start; see $data/setup.log"
+  grep -q Success "$data/setup.log" || die "Android could not install the game: $(tr -d '\r\0' < "$data/setup.log")"
+  if [ "$quick" = 1 ]; then
+    say "Preparing the first start (half a minute)"
+    prepare || remember_failure
+  fi
+  say "Done. Start it with: $me"
+  if [ -z "${VEGASWILDSLOTS_PACKAGED:-}" ]; then echo "To add it to your app menu: $me menu"; fi
+}
+
+# The machine with a window, sound and gamepads
+show() { # MODE [more options of QEMU]
+  local mode="$1" audio=none line pid result=0 preload="" full=on
+  shift
+  if [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ]; then audio=pa; fi
+  audio="${VEGASWILDSLOTS_AUDIO:-$audio}"
+  line="${XDG_RUNTIME_DIR:-$data}/vegas-wild-slots-gamepad"
+  "$system/gamepad" "$line" 8>&- 9>&- &
+  pid=$!
+  if [ -n "$window" ]; then full=off; fi
+  export BTW_TITLE="$title" BTW_WINDOW="${window:-900x540}" BTW_PICTURE="$size"
+  # window.c; LD_PRELOAD has no way to write a path with these in it
+  case "$system" in *[\ :]*) ;; *) preload="$system/window.so" ;; esac
+  export BTW_GAMEPAD="$pid"
+  (cd "$data" && machine "$mode" -audiodev "$audio,id=sound" "${sound[@]}" -serial "unix:$line,server=on,wait=off" \
+    -display "${VEGASWILDSLOTS_DISPLAY:-gtk,full-screen=$full,show-menubar=off,show-cursor=on,window-close=off,zoom-to-fit=on}" "$@") || result=1
+  kill "$pid" 2>/dev/null || true
+  return "$result"
+}
+
+cmd_play() {
+  local started
+  [ -f "$data/android.img" ] || die "The game is not installed yet. In a terminal, run: $me install /path/to/$apk_name"
+  can_run
+  exec 8> "$data/play.lock"
+  # It may just be saving, without a window
+  flock -w 6 8 || die "the game is already open, or about to"
+  take_disk "One moment, the game is almost ready."
+  if [ "$quick" = 1 ] && ! is_ready && ! has_failed; then
+    announce "Getting the game ready. It opens in about half a minute; the next time, it opens at once."
+    prepare || remember_failure
+  fi
+
+  started=$SECONDS
+  if [ "$quick" = 1 ] && is_ready; then
+    # Only once: from here on, the disk changes, and the file no longer fits
+    mv "$data/ready" "$data/ready.used"
+    if show prepare -incoming file:ready.used; then started=""; fi
+    rm -f "$data/ready.used" "$data/ready.for"
+    # QEMU gives up at once if the file is damaged; then start Android after all
+    if [ -n "$started" ] && [ $((SECONDS - started)) -ge 15 ]; then started=""; fi
+  fi
+  if [ -n "$started" ]; then show play || true; fi
+
+  exec 9>&-
+  if [ "$quick" = 1 ] && ! has_failed; then
+    setsid nice "$self" prepare < /dev/null > /dev/null 2>&1 8>&- &
+  fi
+}
+
+# What the app menu starts
+cmd_choose() {
+  local answer="" result=0
+  if command -v zenity >/dev/null; then
+    answer="$(zenity --question --title="$title" --icon=vegas-wild-slots \
+      --text="How do you want to play?" --ok-label="Full Screen" --cancel-label="Cancel" \
+      --extra-button="Small Window" 2>/dev/null)" || result=$?
+    if [ "$answer" = "Small Window" ]; then
+      window="${window:-900x540}"
+    elif [ "$result" = 1 ]; then
+      return
+    elif [ "$result" = 0 ]; then
+      window=""
+    fi # anything else: the question didn't work, so just start
+  fi
+  cmd_play
+}
+
+cmd_prepare() {
+  [ -f "$data/android.img" ] || die "the game is not installed yet"
+  can_run
+  take_disk
+  rm -f "$data/ready.failed"
+  if is_ready; then return; fi
+  prepare || { remember_failure; die "that did not work; see $data/prepare.log"; }
+}
+
+cmd_menu() {
+  [ -z "${VEGASWILDSLOTS_PACKAGED:-}" ] || die "the package already added it to the app menu"
+  local share="${XDG_DATA_HOME:-$HOME/.local/share}"
+  [ -f "$here/icon.png" ] || die "icon.png should be next to this script"
+  mkdir -p "$share/applications" "$share/icons/hicolor/256x256/apps" "$data"
+  # A copy, so that the menu entry keeps working when the download is deleted.
+  if [ "$here" != "$(cd "$data" && pwd)" ]; then cp "$here/vegas-wild-slots" "$here/icon.png" "$data/"; fi
+  cp "$here/icon.png" "$share/icons/hicolor/256x256/apps/vegas-wild-slots.png"
+  cat > "$share/applications/vegas-wild-slots.desktop" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=$title
+Comment=A slot machine from Las Vegas
+Exec="$data/vegas-wild-slots" choose
+Icon=vegas-wild-slots
+Categories=Game;
+StartupWMClass=qemu
+Actions=full;window;
+
+[Desktop Action full]
+Name=Play in Full Screen
+Exec="$data/vegas-wild-slots" play
+
+[Desktop Action window]
+Name=Play in a Small Window
+Exec="$data/vegas-wild-slots" window
+ENTRY
+  if command -v update-desktop-database >/dev/null; then update-desktop-database -q "$share/applications" || true; fi
+  say "Added to your app menu."
+}
+
+cmd_status() {
+  echo "Game    : $(if [ -f "$data/android.img" ]; then echo "$data"; else echo 'not installed'; fi)"
+  echo "Start   : $(if [ -f "$data/android.img" ] && is_ready; then echo 'at once'; else echo 'takes half a minute'; fi)"
+  echo "Android : $(if [ -f "$system/initrd.img" ]; then echo "$system"; else echo 'not there yet'; fi)"
+  echo "QEMU    : $(command -v "$qemu" || echo 'not installed')"
+  echo "KVM     : $(if [ -w /dev/kvm ]; then echo 'works'; else echo 'not available'; fi)"
+}
+
+case "${1:-choose}" in
+  play) cmd_play ;;
+  choose) cmd_choose ;;
+  window)
+    window="${2:-${window:-900x540}}"
+    [[ "$window" =~ ^[0-9]+x[0-9]+$ ]] || die "the size should look like 900x540"
+    cmd_play
+    ;;
+  install) cmd_install "${2:-}" ;;
+  menu) cmd_menu ;;
+  prepare) cmd_prepare ;;
+  status) cmd_status ;;
+  -h | --help | help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

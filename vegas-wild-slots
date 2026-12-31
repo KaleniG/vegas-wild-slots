@@ -12,7 +12,7 @@ case "$data" in /*) ;; *) data="$PWD/$data" ;; esac
 # Like a phone. More would be too much work for the processor, which draws everything here.
 size="${VEGASWILDSLOTS_SIZE:-1200x720}"
 window="${VEGASWILDSLOTS_WINDOW:-}" # empty: full screen
-quick="${VEGASWILDSLOTS_QUICKSTART:-0}"
+quick="${VEGASWILDSLOTS_QUICKSTART:-1}"
 qemu="${QEMU:-qemu-system-x86_64}"
 here="$(cd "$(dirname "$0")" && pwd)"
 self="$here/$(basename "$0")"

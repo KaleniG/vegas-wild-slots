@@ -145,16 +145,18 @@ The game is made for touching: click where you would put your finger.
 | --- | --- | --- | --- |
 | Touch the screen | Left button | Space or Enter, where the cursor is | A (the lowest button) |
 | Move the cursor | Move | Arrow keys or W, A, S, D | Cross or left stick |
-| Back | | Escape | Start or B |
+| Back, which leaves the game | | Escape | Start or B |
 | Quit | | Ctrl + Q, or close the window | Hold Start and Select for a second |
 
 **Full screen or a small window:** the game asks when it starts. To skip the question, right-click
 the game in the app menu, or run `vegas-wild-slots play` or `vegas-wild-slots window`. The picture
-always has the shape of a phone's screen; on other screens it has black bars.
+always has the shape of a phone's screen. The window has the same shape and keeps it when you change
+its size; in full screen, black bars fill the rest.
 
-Android needs about half a minute to start. With `VEGASWILDSLOTS_QUICKSTART=1`, that is done after
-each game for the next one, in the background, and the game then opens in a second or two; this
-takes 1 GB of disk space.
+The game opens in a second or two. Android itself needs about half a minute to start, so this is
+done after each game for the next one, in the background and without a window; that takes 1 GB of
+disk space. Only the first time, or after an update of the system, you have to wait for it. To do
+without it, set `VEGASWILDSLOTS_QUICKSTART=0`; then you see Android start each time.
 
 All commands:
 

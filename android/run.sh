@@ -60,6 +60,15 @@ clear_memory() {
   umount /btw/zeros
 }
 
+# Whether the game is still on the screen. When it is closed (Escape does that), Android may
+# keep its process for later. But it tells Linux how well it could do without it: 0 is the
+# app in front, 700 and more are apps that nobody sees any more.
+is_open() {
+  pid=$(pidof $game) || return 1
+  read -r spare 2>/dev/null < /proc/${pid%% *}/oom_score_adj || return 1
+  [ "$spare" -lt 700 ]
+}
+
 play() {
   # No home screen behind the game, just the black wallpaper
   pm disable com.android.launcher3 >/dev/null 2>&1
@@ -76,7 +85,11 @@ play() {
   sleep 1
   wm overscan reset
   echo "game is open" > /dev/ttyS1
-  while [ -d /proc/$controls ] && pidof $game >/dev/null; do sleep 0.2; done
+  gone=0
+  while [ -d /proc/$controls ] && [ $gone -lt 3 ]; do
+    if is_open; then gone=0; else gone=$((gone + 1)); fi
+    sleep 0.2
+  done
   off
 }
 

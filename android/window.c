@@ -5,8 +5,9 @@
  *   For that, it sends a signal to gamepad.c, which tells the machine (BTW_GAMEPAD).
  * - As soon as the game is being left, the window disappears. The machine still needs a
  *   few seconds to save and turn itself off. gamepad.c sends SIGUSR2 for this.
- * - The picture keeps its shape (BTW_PICTURE), also in full screen: black bars fill the
- *   rest. QEMU would stretch it.
+ * - The picture keeps its shape (BTW_PICTURE). In full screen, black bars fill the rest;
+ *   QEMU would stretch it. A window gets the shape of the picture instead, also after
+ *   somebody changes its size.
  * - The title is just the name of the game, and the window starts with the size in
  *   BTW_WINDOW.
  */
@@ -68,9 +69,40 @@ static int set_bars(void *unused) {
   return 0;
 }
 
+/* A window on the desktop: not maximized, in full screen, or at the edge of the screen */
+static int is_free(void) {
+  void *(*get)(void *) = GTK("gtk_widget_get_window");
+  unsigned (*state)(void *) = from("libgdk-3.so.0", "gdk_window_get_state");
+  void *surface = get ? get(window) : NULL;
+  /* GDK_WINDOW_STATE_WITHDRAWN, ICONIFIED, MAXIMIZED, FULLSCREEN, TILED, and TILED at the
+     top, right, bottom, left (what is between those says where the size can be changed) */
+  return surface && state && !(state(surface) & (1 | 2 | 4 | 16 | 1 << 8 | 1 << 9 | 1 << 11 | 1 << 13 | 1 << 15));
+}
+
+/* Take the bars away from a window by making it smaller, once its size stays the same. This
+ * may need a few tries: at first QEMU doesn't allow less than 640x480. */
+static int fitting, tries;
+static int fit(void *unused) {
+  static int last[2];
+  void (*size)(void *, int *, int *) = GTK("gtk_window_get_size");
+  void (*resize)(void *, int, int) = GTK("gtk_window_resize");
+  int now[2] = {0, 0};
+  if (!size || !resize || (!bars[0] && !bars[1]) || !is_free() || ++tries > 200) return fitting = 0;
+  size(window, &now[0], &now[1]);
+  if (now[0] == last[0] && now[1] == last[1]) {
+    resize(window, now[0] - 2 * bars[0], now[1] - 2 * bars[1]);
+    bars[0] = bars[1] = 0;
+    set_bars(unused);
+  }
+  last[0] = now[0]; last[1] = now[1];
+  return 1;
+}
+
 static void new_size(void *widget, const int *place /* x, y, width, height */, void *unused) {
   const char *picture = getenv("BTW_PICTURE");
   unsigned (*soon)(int (*)(void *), void *) = GLIB("g_idle_add");
+  unsigned (*later)(unsigned, int (*)(void *), void *) = GLIB("g_timeout_add");
+  static int before[2];
   int w, h, x = 0, y = 0, width = place[2] + 2 * bars[0], height = place[3] + 2 * bars[1];
   (void)widget; (void)unused;
   if (!picture || sscanf(picture, "%dx%d", &w, &h) != 2 || w < 1 || h < 1 || !soon) return;
@@ -78,6 +110,9 @@ static void new_size(void *widget, const int *place /* x, y, width, height */, v
   else y = (height - width * h / w) / 2;
   if (x < 2) x = 0;
   if (y < 2) y = 0;
+  if (width != before[0] || height != before[1]) tries = 0;
+  before[0] = width; before[1] = height;
+  if ((x || y) && !fitting && later) { fitting = 1; later(100, fit, NULL); }
   if (x == bars[0] && y == bars[1]) return;
   bars[0] = x; bars[1] = y;
   soon(set_bars, NULL);

@@ -300,7 +300,7 @@ cmd_play() {
 cmd_choose() {
   local answer="" result=0
   if command -v zenity >/dev/null; then
-    answer="$(zenity --question --title="$title" --icon=vegas-wild-slots \
+    answer="$(zenity --question --no-wrap --title="$title" --icon=vegas-wild-slots \
       --text="How do you want to play?" --ok-label="Full Screen" --cancel-label="Cancel" \
       --extra-button="Small Window" 2>/dev/null)" || result=$?
     if [ "$answer" = "Small Window" ]; then

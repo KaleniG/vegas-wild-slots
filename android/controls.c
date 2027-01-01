@@ -123,7 +123,7 @@ enum { NONE, KEYBOARD, MOUSE };
 #define DEVICES 32
 static struct { int fd, kind, min[ABS_CNT], max[ABS_CNT]; } dev[DEVICES];
 
-static struct { int up, down, left, right, press, ctrl; } key;
+static struct { int press, ctrl; } key;
 static struct { int x, y, left, right, moved; } mouse = {SIZE / 2, SIZE / 2, 0, 0, 0};
 static struct { int tap, back, x, y; } pad;
 
@@ -177,10 +177,6 @@ static void handle(int d, struct event *e) {
   int v = e->value;
   if (dev[d].kind == KEYBOARD && e->type == EV_KEY && v != 2) {
     switch (e->code) {
-    case KEY_W: case KEY_UP: key.up = v; break;
-    case KEY_S: case KEY_DOWN: key.down = v; break;
-    case KEY_A: case KEY_LEFT: key.left = v; break;
-    case KEY_D: case KEY_RIGHT: key.right = v; break;
     case KEY_SPACE: case KEY_ENTER: case KEY_KPENTER: key.press = v; break;
     case KEY_LEFTCTRL: case KEY_RIGHTCTRL: key.ctrl = v; break;
     case KEY_Q: if (v && key.ctrl) quit(); break;
@@ -231,13 +227,14 @@ static void read_gamepad(void) {
 static int number(const char *s) { int n = 0; while (*s >= '0' && *s <= '9') n = n * 10 + *s++ - '0'; return n ? n : 1; }
 static int limit(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-/* The arrow keys and the gamepad's cross move Android's own cursor, so that you see where you are. Android
- * doesn't say where that is, but it starts in the middle, and up to 500 pixels a second it
- * moves exactly as far as it is told to. */
+/* The gamepad's cross moves Android's own cursor, so that you see where you are. Android doesn't
+ * say where that is, but it starts in the middle, and up to 500 pixels a second it moves exactly
+ * as far as it is told to. The keyboard doesn't do that: there is a mouse beside it, and nobody
+ * wants a second cursor. */
 static int cursor_x, cursor_y;
 static void move_cursor(unsigned t) {
   static unsigned moved, since;
-  int step, x, y, dx = pad.x + key.right - key.left, dy = pad.y + key.down - key.up;
+  int step, x, y, dx = pad.x, dy = pad.y;
   if (!dx && !dy) { since = 0; return; }
   if (!since) since = t;
   if (t - moved < 10) return;

@@ -36,5 +36,5 @@ if [ -n "${TIME:-}" ]; then find "$out/extra" -exec touch -h -d "@$TIME" {} +; f
 # Linux unpacks several archives one after the other
 {
   cat "$out/initrd-android.img"
-  (cd "$out/extra" && find . | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0) | gzip -9n
+  (cd "$out/extra" && find . | LC_ALL=C sort | cpio --quiet --reproducible -o -H newc -R 0:0) | gzip -9n
 } > "$out/initrd.img"

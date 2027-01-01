@@ -143,8 +143,8 @@ The game is made for touching: click where you would put your finger.
 
 | | Mouse | Keyboard | Gamepad |
 | --- | --- | --- | --- |
-| Touch the screen | Left button | Space or Enter, where the cursor is | A (the lowest button) |
-| Move the cursor | Move | Arrow keys or W, A, S, D | Cross or left stick |
+| Touch the screen | Left button | Space or Enter, where the mouse is | A (the lowest button) |
+| Move the cursor | Move | | Cross or left stick |
 | Back, which leaves the game | | Escape | Start or B |
 | Quit | | Ctrl + Q, or close the window | Hold Start and Select for a second |
 
